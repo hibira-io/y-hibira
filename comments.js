@@ -25,7 +25,25 @@ export function mention(name, userId) {
 
 /** A comment body as plain text, mentions shown as @name. */
 export function plainText(body) {
-  return String(body).replace(/@\[([^\]]+)\]\(user:[^)]+\)/g, '@$1');
+  // A scan, not a regular expression: bodies come from other users.
+  const s = String(body);
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const at = s.indexOf('@[', i);
+    if (at < 0) break;
+    const close = s.indexOf('](user:', at + 2);
+    const end = close < 0 ? -1 : s.indexOf(')', close + 7);
+    const name = close < 0 ? '' : s.slice(at + 2, close);
+    if (end < 0 || !name || name.includes(']') || name.includes('[') || end === close + 7) {
+      out += s.slice(i, at + 2);
+      i = at + 2;
+      continue;
+    }
+    out += s.slice(i, at) + '@' + name;
+    i = end + 1;
+  }
+  return out + s.slice(i);
 }
 
 /**

@@ -19,7 +19,8 @@ export class HibiraDocsError extends Error {
 export function docsClient(o) {
   if (!o.appId) throw new Error('y-hibira: appId is required');
   if (!o.token) throw new Error('y-hibira: token is required (a user token from your server with a docs claim)');
-  const host = (o.host ?? DEFAULT_HOST).replace(/\/+$/, '');
+  let host = o.host ?? DEFAULT_HOST;
+  while (host.endsWith('/')) host = host.slice(0, -1);
   const origin = /^https?:\/\//.test(host) ? host : `https://${host}`;
   const base = `${origin}/apps/${encodeURIComponent(o.appId)}/docs/${encodeURIComponent(o.doc)}`;
   const f = o.fetch ?? globalThis.fetch.bind(globalThis);
