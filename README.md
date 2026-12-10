@@ -160,7 +160,8 @@ const at = resolveAnchor(doc, thread.anchor);
 ```
 
 For ProseMirror-based editors (Tiptap, BlockNote), turn the selection into
-relative positions with y-prosemirror and store them with `encodeAnchor`:
+relative positions with y-prosemirror (on Tiptap 3, the same functions from
+`@tiptap/y-tiptap`) and store them with `encodeAnchor`:
 
 ```js
 import { ySyncPluginKey, absolutePositionToRelativePosition, relativePositionToAbsolutePosition } from 'y-prosemirror';
