@@ -81,30 +81,105 @@ const provider = HibiraProvider.fromChannel(channel.subscription, doc);
 `fromChannel` uses the channel Echo subscribed to and leaves it subscribed on
 `destroy()`. Authorize the channel in `routes/channels.php` as usual.
 
-## Saving the document
+## Saving the document on Hibira
 
-The server relays client events but does not store them, so a document lives
-in the peers that have it open. Keep your own copy for when nobody is
-connected. Yjs updates merge in any order and any number of times, so any
-client may save:
+With `persist`, Hibira keeps the document: it loads before the peers answer,
+each editor saves what it types a second after the last keystroke, and
+named versions are kept. It needs an app on [hibira.io](https://hibira.io)
+(storage grows with the plan, from 100 MB on Free).
 
 ```js
-// Load before connecting.
-const saved = await fetch('/docs/42').then((r) => r.arrayBuffer());
-if (saved.byteLength) Y.applyUpdate(doc, new Uint8Array(saved));
-const provider = new HibiraProvider(pusher, 'private-doc-42', doc);
-
-// Save a few seconds after the last change.
-let timer;
-doc.on('update', () => {
-  clearTimeout(timer);
-  timer = setTimeout(() => fetch('/docs/42', { method: 'PUT', body: Y.encodeStateAsUpdate(doc) }), 3000);
+const provider = new HibiraProvider(pusher, 'private-doc-42', doc, {
+  persist: {
+    appId: 'YOUR_APP_ID',
+    // A user token from your server (below); called again when it expires.
+    token: () => fetch('/doc-token?doc=private-doc-42').then((r) => r.text()),
+  },
 });
+await provider.persistence.whenLoaded;
+
+provider.persistence.on('unsaved', (u) => (saveBadge.hidden = !u));
+await provider.persistence.saveVersion('Sent to legal');
+const versions = await provider.persistence.versions();
+const old = await provider.persistence.versionDoc(versions[0].id); // a Y.Doc
 ```
 
-On the server, merge what arrives into what you have:
-`stored = Y.mergeUpdates([stored, incoming])` (Node), or store the update
-next to the others and merge on read.
+Your server signs the token with the app secret (HS256, the same user token
+as the [notification inbox](https://github.com/hibira-io/inbox)) and adds
+which documents it opens and what the user may do:
+
+```js
+import jwt from 'jsonwebtoken';
+const token = jwt.sign(
+  { sub: user.id, docs: ['private-doc-42'], role: 'editor' }, // or commenter, viewer
+  process.env.HIBIRA_APP_SECRET,
+  { algorithm: 'HS256', expiresIn: '1h' },
+);
+```
+
+`docs` lists document names (channels), each exact or ending in `*` as a
+prefix (`private-team-7-*`). `editor` loads, saves and comments; `commenter`
+loads and comments; `viewer` only reads.
+
+Without Hibira, keep your own copy: Yjs updates merge in any order and any
+number of times, so load the saved state with `Y.applyUpdate` before
+connecting and save `Y.encodeStateAsUpdate(doc)` a few seconds after
+changes.
+
+## Comments
+
+`y-hibira/comments` adds comment threads anchored to the text, replies,
+reactions, resolve and @mentions. A mention reaches the user through your
+`doc-mention` notification workflow (inbox, email, push, Slack…) or, without
+one, their Hibira inbox. Changes arrive live on the document's channel.
+
+```js
+import { HibiraComments, anchorFor, resolveAnchor, mention } from 'y-hibira/comments';
+
+const comments = new HibiraComments({
+  appId: 'YOUR_APP_ID',
+  doc: 'private-doc-42',
+  token, // the same kind of token; role commenter or editor to write
+  channel: pusher.channel('private-doc-42'),
+});
+comments.on('change', (threads) => render(threads));
+await comments.load();
+
+// Comment on the selected text (Tiptap: editor.state.selection).
+const text = doc.getText('t');
+await comments.create({
+  anchor: anchorFor(text, from, to - from),
+  quote: text.toString().slice(from, to),
+  body: `Is this date right, ${mention('Kenji', 'kenji')}?`,
+});
+await comments.reply(thread.id, 'Yes, 3 March');
+await comments.resolve(thread.id);
+
+// Where a thread's text is now (null once it was deleted).
+const at = resolveAnchor(doc, thread.anchor);
+```
+
+For ProseMirror-based editors (Tiptap, BlockNote), turn the selection into
+relative positions with y-prosemirror and store them with `encodeAnchor`:
+
+```js
+import { ySyncPluginKey, absolutePositionToRelativePosition, relativePositionToAbsolutePosition } from 'y-prosemirror';
+import { encodeAnchor, decodeAnchor } from 'y-hibira/comments';
+
+const { type, binding } = ySyncPluginKey.getState(editor.state);
+const { from, to } = editor.state.selection;
+const anchor = encodeAnchor(
+  absolutePositionToRelativePosition(from, type, binding.mapping),
+  absolutePositionToRelativePosition(to, type, binding.mapping),
+);
+// Later: highlight the thread's text.
+const { start, end } = decodeAnchor(thread.anchor);
+const pos = relativePositionToAbsolutePosition(doc, type, start, binding.mapping);
+```
+
+Your server can also read, resolve, delete and add `metadata` (for example
+the page `url` a notification links to) with signed requests: see the
+[guide](https://hibira.io/guides/collab-docs).
 
 ## Options
 
@@ -119,11 +194,12 @@ next to the others and merge on read.
 | `answerDelay` | `250` | ms; peers answer a newcomer after a random delay up to this |
 | `syncTimeout` | `1500` | ms with no answer after which you are alone, and synced |
 | `chunkTimeout` | `30000` | ms to wait for the rest of a split message |
+| `persist` | none | `{ appId, token, host?, saveDelay?, compactAfter? }`: save on Hibira (above) |
 
 Raise `maxEventBytes` to 9000 on Hobby and Starter and higher plans to send
 fewer, bigger events (see [pricing](https://hibira.io/pricing)).
 
-Properties: `doc`, `awareness`, `synced`, `status` (`connecting`,
+Properties: `doc`, `awareness`, `persistence`, `synced`, `status` (`connecting`,
 `connected`, `disconnected`). Events: `synced` / `sync` (boolean), `status`
 (`{ status }`), `error`. Methods: `connect()`, `disconnect()`, `destroy()`.
 
@@ -165,7 +241,12 @@ npm run test:e2e # against a real server, see test/e2e/provider.e2e.mjs
 Tiptap、BlockNote、ProseMirror、CodeMirror、Monaco 等 Yjs 绑定都能直接用，不需要自建
 y-websocket 服务器。需在控制台开启客户端事件。提供商会自动限速（每秒最多 8 个事件）、
 合并待发更新、把超过大小限制的消息分片；断线重连后会重新同步，离线期间的编辑（包括删除）
-都会合并。服务器不保存客户端事件，请按「Saving the document」一节自行保存文档。
+都会合并。
+
+0.2.0 起可用 `persist` 选项把文档存在 Hibira：先从 Hibira 加载，各编辑者在停止输入约 1 秒后保存
+自己的修改，并可保存命名版本。浏览器用服务器签发的用户 Token（`docs` 指定可开的文档，`role`
+为 editor / commenter / viewer）。`y-hibira/comments` 提供锚定在文字上的评论串、回复、表情、
+标记解决与 @提及；提及会触发 `doc-mention` 通知工作流，没有工作流时发到 Hibira 收件箱。
 
 ## License
 

@@ -1,7 +1,7 @@
 {
   "name": "y-hibira",
-  "version": "0.1.1",
-  "description": "Yjs provider for Hibira Realtime, pusher-js and Laravel Echo: shared documents and awareness over private or presence channels, with no extra server",
+  "version": "0.2.0",
+  "description": "Yjs provider for Hibira Realtime, pusher-js and Laravel Echo: shared documents and awareness over private or presence channels, saved documents with versions, and comment threads with @mentions",
   "keywords": [
     "yjs",
     "y-provider",
@@ -15,7 +15,9 @@
     "laravel-echo",
     "websocket",
     "realtime",
-    "hibira"
+    "hibira",
+    "comments",
+    "persistence"
   ],
   "homepage": "https://hibira.io",
   "bugs": {
@@ -34,11 +36,19 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./comments": {
+      "types": "./comments.d.ts",
+      "default": "./comments.js"
     }
   },
   "files": [
     "index.js",
     "index.d.ts",
+    "persist.js",
+    "http.js",
+    "comments.js",
+    "comments.d.ts",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

@@ -28,6 +28,10 @@ import * as Y from 'yjs';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { ObservableV2 } from 'lib0/observable';
 import { toBase64, fromBase64 } from 'lib0/buffer';
+import { HibiraPersistence } from './persist.js';
+
+export { HibiraPersistence } from './persist.js';
+export { HibiraDocsError } from './http.js';
 
 export const EVENT = 'client-yjs';
 
@@ -76,8 +80,18 @@ export class HibiraProvider extends ObservableV2 {
     this._chunkSeq = 0;
     this._destroyed = false;
 
+    // Saved documents (options.persist): loaded state is already stored
+    // and every peer loads it, so it is not sent to peers.
+    this.persistence = options.persist
+      ? new HibiraPersistence(doc, { ...options.persist, doc: channelName, remote: this })
+      : null;
+    if (this.persistence) {
+      this.persistence.on('error', (err) => this.emit('error', [err]));
+      this.on('synced', (s) => s && this.persistence?.catchUp());
+    }
+
     this._onDocUpdate = (update, origin) => {
-      if (origin !== this) this._enqueueUpdate(update);
+      if (origin !== this && (origin == null || origin !== this.persistence)) this._enqueueUpdate(update);
     };
     this._onAwarenessUpdate = ({ added, updated, removed }, origin) => {
       if (origin === this) return;
@@ -142,6 +156,7 @@ export class HibiraProvider extends ObservableV2 {
     this.doc.off('update', this._onDocUpdate);
     this.awareness.off('update', this._onAwarenessUpdate);
     if (this._ownsAwareness) this.awareness.destroy();
+    this.persistence?.destroy();
     if (typeof window !== 'undefined' && window.removeEventListener) {
       window.removeEventListener('pagehide', this._onUnload);
     }
@@ -413,4 +428,15 @@ function covers(a, b) {
  * @property {number} [answerDelay=250] ms; peers answer a newcomer after a random delay up to this
  * @property {number} [syncTimeout=1500] ms without an answer after which you are alone and synced
  * @property {number} [chunkTimeout=30000] ms to wait for the rest of a split message
+ * @property {HibiraPersistOptions} [persist] save the document on Hibira
+ */
+
+/**
+ * @typedef {object} HibiraPersistOptions
+ * @property {string} appId
+ * @property {string | (() => string | Promise<string>)} token a user token from your server whose docs claim names the document
+ * @property {string} [host='api.hibira.io']
+ * @property {number} [saveDelay=1000] ms of quiet before a save
+ * @property {number} [compactAfter=100] stored updates before this editor folds them into one state
+ * @property {typeof fetch} [fetch]
  */
